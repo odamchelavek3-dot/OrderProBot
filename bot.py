@@ -20,15 +20,15 @@ from telegram.ext import (
     filters,
 )
 
-# =========================
+# ==========================================
 # SOZLAMALAR
-# =========================
+# ==========================================
 
 load_dotenv()
 
 BOT_TOKEN = os.getenv("BOT_TOKEN")
-ADMIN_ID = os.getenv("ADMIN_ID")
-CHANNEL_ID = os.getenv("CHANNEL_ID")
+ADMIN_ID_VALUE = os.getenv("ADMIN_ID")
+CHANNEL_ID_VALUE = os.getenv("CHANNEL_ID")
 CHANNEL_LINK = os.getenv("CHANNEL_LINK")
 
 ADMIN_USERNAME = "@UZX_207"
@@ -37,14 +37,17 @@ ADMIN_URL = "https://t.me/UZX_207"
 if not BOT_TOKEN:
     raise ValueError("BOT_TOKEN .env faylida topilmadi!")
 
-if not ADMIN_ID:
+if not ADMIN_ID_VALUE:
     raise ValueError("ADMIN_ID .env faylida topilmadi!")
 
-if not CHANNEL_ID or not CHANNEL_LINK:
-    raise ValueError("CHANNEL_ID yoki CHANNEL_LINK .env faylida topilmadi!")
+if not CHANNEL_ID_VALUE or not CHANNEL_LINK:
+    raise ValueError("CHANNEL_ID yoki CHANNEL_LINK topilmadi!")
 
-ADMIN_ID = int(ADMIN_ID)
-CHANNEL_ID = int(CHANNEL_ID)
+try:
+    ADMIN_ID = int(ADMIN_ID_VALUE)
+    CHANNEL_ID = int(CHANNEL_ID_VALUE)
+except ValueError:
+    raise ValueError("ADMIN_ID va CHANNEL_ID raqam bo‘lishi kerak!")
 
 DB_NAME = "orders.db"
 
@@ -52,6 +55,7 @@ logging.basicConfig(
     format="%(asctime)s - %(name)s - %(levelname)s - %(message)s",
     level=logging.INFO,
 )
+
 logger = logging.getLogger(__name__)
 
 DESCRIPTION, BUDGET, CONTACT, CONFIRM = range(4)
@@ -64,86 +68,100 @@ SERVICES = {
 }
 
 
-# =========================
+# ==========================================
 # MA'LUMOTLAR BAZASI
-# =========================
+# ==========================================
 
 def init_db():
     conn = sqlite3.connect(DB_NAME)
-    cursor = conn.cursor()
 
-    cursor.execute("""
-        CREATE TABLE IF NOT EXISTS orders (
-            id INTEGER PRIMARY KEY AUTOINCREMENT,
-            user_id INTEGER,
-            username TEXT,
-            service TEXT,
-            description TEXT,
-            budget TEXT,
-            contact TEXT,
-            status TEXT DEFAULT 'Yangi',
-            created_at TEXT
-        )
-    """)
+    try:
+        cursor = conn.cursor()
 
-    # Eski bazada ayrim ustunlar bo'lmasa, qo'shib chiqamiz.
-    cursor.execute("PRAGMA table_info(orders)")
-    existing_columns = {
-        row[1] for row in cursor.fetchall()
-    }
-
-    required_columns = {
-        "user_id": "INTEGER",
-        "username": "TEXT",
-        "service": "TEXT",
-        "description": "TEXT",
-        "budget": "TEXT",
-        "contact": "TEXT",
-        "status": "TEXT DEFAULT 'Yangi'",
-        "created_at": "TEXT",
-    }
-
-    for column, data_type in required_columns.items():
-        if column not in existing_columns:
-            cursor.execute(
-                f"ALTER TABLE orders ADD COLUMN {column} {data_type}"
+        cursor.execute("""
+            CREATE TABLE IF NOT EXISTS orders (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                user_id INTEGER,
+                username TEXT,
+                service TEXT,
+                description TEXT,
+                budget TEXT,
+                contact TEXT,
+                status TEXT DEFAULT 'Yangi',
+                created_at TEXT
             )
+        """)
 
-    conn.commit()
-    conn.close()
+        cursor.execute("PRAGMA table_info(orders)")
+
+        existing_columns = {
+            row[1] for row in cursor.fetchall()
+        }
+
+        required_columns = {
+            "user_id": "INTEGER",
+            "username": "TEXT",
+            "service": "TEXT",
+            "description": "TEXT",
+            "budget": "TEXT",
+            "contact": "TEXT",
+            "status": "TEXT DEFAULT 'Yangi'",
+            "created_at": "TEXT",
+        }
+
+        for column, data_type in required_columns.items():
+            if column not in existing_columns:
+                cursor.execute(
+                    f"ALTER TABLE orders ADD COLUMN {column} {data_type}"
+                )
+
+        conn.commit()
+
+    finally:
+        conn.close()
 
 
 def save_order(user_id, username, service, description, budget, contact):
     conn = sqlite3.connect(DB_NAME)
-    cursor = conn.cursor()
 
-    cursor.execute("""
-        INSERT INTO orders (
-            user_id, username, service, description,
-            budget, contact, status, created_at
-        )
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-    """, (
-        user_id,
-        username,
-        service,
-        description,
-        budget,
-        contact,
-        "Yangi",
-        datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
-    ))
+    try:
+        cursor = conn.cursor()
 
-    order_id = cursor.lastrowid
-    conn.commit()
-    conn.close()
+        cursor.execute("""
+            INSERT INTO orders (
+                user_id,
+                username,
+                service,
+                description,
+                budget,
+                contact,
+                status,
+                created_at
+            )
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+        """, (
+            user_id,
+            username,
+            service,
+            description,
+            budget,
+            contact,
+            "Yangi",
+            datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
+        ))
 
-    return order_id
+        order_id = cursor.lastrowid
+        conn.commit()
+
+        return order_id
+
+    finally:
+        conn.close()
 
 
-# =========================
+# ==========================================
 # OBUNANI TEKSHIRISH
-# =========================
+# ==========================================
 
 async def is_subscribed(user_id, context):
     try:
@@ -152,7 +170,11 @@ async def is_subscribed(user_id, context):
             user_id=user_id,
         )
 
-        if member.status in ("creator", "administrator", "member"):
+        if member.status in (
+            "creator",
+            "administrator",
+            "member",
+        ):
             return True
 
         if member.status == "restricted" and member.is_member:
@@ -160,8 +182,8 @@ async def is_subscribed(user_id, context):
 
         return False
 
-    except Exception as error:
-        logger.warning("Obuna tekshirish xatosi: %s", error)
+    except Exception:
+        logger.exception("Obunani tekshirishda xatolik")
         return False
 
 
@@ -203,9 +225,35 @@ async def show_subscription(update, context):
         )
 
 
-# =========================
+async def check_sub(update, context):
+    query = update.callback_query
+
+    if await is_subscribed(query.from_user.id, context):
+        await query.answer()
+
+        await query.edit_message_text(
+            "✅ Obuna tasdiqlandi!\n\n"
+            "OrderProBot xizmatlaridan foydalanishingiz mumkin.",
+            reply_markup=InlineKeyboardMarkup([
+                [
+                    InlineKeyboardButton(
+                        "🏠 Asosiy menyu",
+                        callback_data="back_menu",
+                    )
+                ]
+            ]),
+        )
+
+    else:
+        await query.answer(
+            "❌ Siz hali kanalga obuna bo‘lmagansiz!",
+            show_alert=True,
+        )
+
+
+# ==========================================
 # ASOSIY MENYU
-# =========================
+# ==========================================
 
 def main_menu_keyboard():
     return InlineKeyboardMarkup([
@@ -277,37 +325,26 @@ async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
     await show_menu(update, context)
 
 
-# =========================
-# OBUNANI QAYTA TEKSHIRISH
-# =========================
-
-async def check_sub(update, context):
+async def show_main_menu(update, context):
     query = update.callback_query
-    await query.answer()
 
-    if await is_subscribed(query.from_user.id, context):
-        await query.edit_message_text(
-            "✅ Obuna tasdiqlandi!\n\n"
-            "OrderProBot xizmatlaridan foydalanishingiz mumkin.",
-            reply_markup=InlineKeyboardMarkup([
-                [
-                    InlineKeyboardButton(
-                        "🏠 Asosiy menyu",
-                        callback_data="back_menu",
-                    )
-                ]
-            ]),
-        )
-    else:
+    if not await is_subscribed(query.from_user.id, context):
         await query.answer(
-            "❌ Siz hali kanalga obuna bo‘lmagansiz!",
+            "❌ Avval kanalga obuna bo‘ling!",
             show_alert=True,
         )
+        await show_subscription(update, context)
+        return
+
+    await query.answer()
+    context.user_data.clear()
+
+    await show_menu(update, context)
 
 
-# =========================
+# ==========================================
 # BUYURTMA BOSHLASH
-# =========================
+# ==========================================
 
 async def choose_service(update, context):
     query = update.callback_query
@@ -329,19 +366,27 @@ async def choose_service(update, context):
         await query.edit_message_text("Xizmat topilmadi.")
         return ConversationHandler.END
 
+    context.user_data.clear()
     context.user_data["service"] = service_name
 
     await query.edit_message_text(
         f"📦 Tanlangan xizmat: {service_name}\n\n"
         "Buyurtmangiz haqida batafsil yozing.\n\n"
-        "Masalan: qanday sayt yoki dizayn kerak?"
+        "Masalan: qanday sayt yoki dizayn kerak?\n\n"
+        "Bekor qilish uchun /cancel yuboring."
     )
 
     return DESCRIPTION
 
 
 async def get_description(update, context):
-    context.user_data["description"] = update.message.text.strip()
+    description = update.message.text.strip()
+
+    if not description:
+        await update.message.reply_text("Iltimos, tavsif yozing.")
+        return DESCRIPTION
+
+    context.user_data["description"] = description
 
     await update.message.reply_text(
         "💰 Buyurtmangiz uchun budjetni kiriting.\n\n"
@@ -353,7 +398,13 @@ async def get_description(update, context):
 
 
 async def get_budget(update, context):
-    context.user_data["budget"] = update.message.text.strip()
+    budget = update.message.text.strip()
+
+    if not budget:
+        await update.message.reply_text("Iltimos, budjetni kiriting.")
+        return BUDGET
+
+    context.user_data["budget"] = budget
 
     await update.message.reply_text(
         "📱 Siz bilan bog‘lanish uchun Telegram username "
@@ -365,7 +416,13 @@ async def get_budget(update, context):
 
 
 async def get_contact(update, context):
-    context.user_data["contact"] = update.message.text.strip()
+    contact = update.message.text.strip()
+
+    if not contact:
+        await update.message.reply_text("Iltimos, aloqa ma'lumotini kiriting.")
+        return CONTACT
+
+    context.user_data["contact"] = contact
 
     keyboard = InlineKeyboardMarkup([
         [
@@ -395,9 +452,9 @@ async def get_contact(update, context):
     return CONFIRM
 
 
-# =========================
+# ==========================================
 # BUYURTMANI TASDIQLASH
-# =========================
+# ==========================================
 
 async def confirm_order(update, context):
     query = update.callback_query
@@ -410,21 +467,48 @@ async def confirm_order(update, context):
         await show_subscription(update, context)
         return ConversationHandler.END
 
+    data = context.user_data
+
+    required = (
+        "service",
+        "description",
+        "budget",
+        "contact",
+    )
+
+    if not all(key in data for key in required):
+        await query.answer(
+            "Buyurtma ma'lumotlari topilmadi. Qaytadan boshlang.",
+            show_alert=True,
+        )
+        context.user_data.clear()
+        await show_menu(update, context)
+        return ConversationHandler.END
+
     await query.answer()
 
     user = query.from_user
     username = f"@{user.username}" if user.username else "Username yo‘q"
 
-    data = context.user_data
+    try:
+        order_id = save_order(
+            user_id=user.id,
+            username=username,
+            service=data["service"],
+            description=data["description"],
+            budget=data["budget"],
+            contact=data["contact"],
+        )
 
-    order_id = save_order(
-        user_id=user.id,
-        username=username,
-        service=data["service"],
-        description=data["description"],
-        budget=data["budget"],
-        contact=data["contact"],
-    )
+    except Exception:
+        logger.exception("Buyurtmani bazaga saqlashda xatolik")
+
+        await query.edit_message_text(
+            "❌ Buyurtmani saqlashda xatolik yuz berdi.\n"
+            "Iltimos, birozdan keyin qayta urinib ko‘ring."
+        )
+
+        return ConversationHandler.END
 
     admin_message = (
         f"🔔 YANGI BUYURTMA!\n\n"
@@ -438,42 +522,63 @@ async def confirm_order(update, context):
         f"📞 Aloqa: {data['contact']}\n"
     )
 
+    admin_notified = True
+
     try:
         await context.bot.send_message(
             chat_id=ADMIN_ID,
             text=admin_message,
         )
+
     except Exception:
+        admin_notified = False
         logger.exception("Adminga xabar yuborilmadi")
 
     context.user_data.clear()
 
-    await query.edit_message_text(
-        f"✅ BUYURTMANGIZ QABUL QILINDI!\n\n"
+    result_text = (
+        "✅ BUYURTMANGIZ QABUL QILINDI!\n\n"
         f"📦 Buyurtma raqami: #{order_id}\n\n"
-        "Tez orada admin siz bilan bog‘lanadi.",
+        "Tez orada admin siz bilan bog‘lanadi."
+    )
+
+    if not admin_notified:
+        result_text += (
+            "\n\n⚠️ Buyurtma saqlandi, lekin adminga xabar "
+            "yuborilmadi. Admin bilan bog‘lanishingiz mumkin."
+        )
+
+    await query.edit_message_text(
+        result_text,
         reply_markup=InlineKeyboardMarkup([
             [
                 InlineKeyboardButton(
                     "🏠 Asosiy menyu",
                     callback_data="back_menu",
                 )
-            ]
+            ],
+            [
+                InlineKeyboardButton(
+                    "👨‍💻 Admin bilan bog‘lanish",
+                    callback_data="contact_admin",
+                )
+            ],
         ]),
     )
 
     return ConversationHandler.END
 
 
-# =========================
+# ==========================================
 # BUYURTMANI BEKOR QILISH
-# =========================
+# ==========================================
 
 async def cancel_order(update, context):
     context.user_data.clear()
 
     if update.callback_query:
         await update.callback_query.answer()
+
         await update.callback_query.edit_message_text(
             "❌ Buyurtma bekor qilindi.",
             reply_markup=InlineKeyboardMarkup([
@@ -485,15 +590,18 @@ async def cancel_order(update, context):
                 ]
             ]),
         )
+
     else:
-        await update.message.reply_text("❌ Buyurtma bekor qilindi.")
+        await update.message.reply_text(
+            "❌ Buyurtma bekor qilindi."
+        )
 
     return ConversationHandler.END
 
 
-# =========================
+# ==========================================
 # ADMIN BILAN BOG'LANISH
-# =========================
+# ==========================================
 
 async def contact_admin(update, context):
     query = update.callback_query
@@ -531,9 +639,9 @@ async def contact_admin(update, context):
     )
 
 
-# =========================
+# ==========================================
 # MENING BUYURTMALARIM
-# =========================
+# ==========================================
 
 async def my_orders(update, context):
     query = update.callback_query
@@ -549,31 +657,36 @@ async def my_orders(update, context):
     await query.answer()
 
     conn = sqlite3.connect(DB_NAME)
-    cursor = conn.cursor()
 
-    cursor.execute("""
-        SELECT id, service, budget, status, created_at
-        FROM orders
-        WHERE user_id = ?
-        ORDER BY id DESC
-        LIMIT 10
-    """, (query.from_user.id,))
+    try:
+        cursor = conn.cursor()
 
-    orders = cursor.fetchall()
-    conn.close()
+        cursor.execute("""
+            SELECT id, service, budget, status, created_at
+            FROM orders
+            WHERE user_id = ?
+            ORDER BY id DESC
+            LIMIT 10
+        """, (query.from_user.id,))
+
+        orders = cursor.fetchall()
+
+    finally:
+        conn.close()
 
     if not orders:
         text = "📦 Sizda hali buyurtmalar mavjud emas."
+
     else:
         text = "📦 SIZNING BUYURTMALARINGIZ\n\n"
 
         for order in orders:
             text += (
                 f"🆔 Buyurtma: #{order[0]}\n"
-                f"🛠 Xizmat: {order[1]}\n"
-                f"💰 Budjet: {order[2]}\n"
-                f"📌 Holat: {order[3]}\n"
-                f"📅 Sana: {order[4]}\n"
+                f"🛠 Xizmat: {order[1] or 'Ko‘rsatilmagan'}\n"
+                f"💰 Budjet: {order[2] or 'Ko‘rsatilmagan'}\n"
+                f"📌 Holat: {order[3] or 'Yangi'}\n"
+                f"📅 Sana: {order[4] or 'Ko‘rsatilmagan'}\n"
                 "━━━━━━━━━━━━━━\n"
             )
 
@@ -590,76 +703,70 @@ async def my_orders(update, context):
     )
 
 
-# =========================
-# ASOSIY MENYUGA QAYTISH
-# =========================
-
-async def show_main_menu(update, context):
-    query = update.callback_query
-
-    if not await is_subscribed(query.from_user.id, context):
-        await query.answer(
-            "❌ Avval kanalga obuna bo‘ling!",
-            show_alert=True,
-        )
-        await show_subscription(update, context)
-        return
-
-    await query.answer()
-    context.user_data.clear()
-    await show_menu(update, context)
-
-
-# =========================
+# ==========================================
 # ADMIN PANELI
-# =========================
+# ==========================================
 
 async def admin_panel(update, context):
     if update.effective_user.id != ADMIN_ID:
-        await update.message.reply_text("⛔ Siz admin emassiz.")
+        await update.message.reply_text(
+            "⛔ Siz admin emassiz."
+        )
         return
 
     conn = sqlite3.connect(DB_NAME)
-    cursor = conn.cursor()
 
-    cursor.execute("SELECT COUNT(*) FROM orders")
-    total = cursor.fetchone()[0]
+    try:
+        cursor = conn.cursor()
 
-    cursor.execute(
-        "SELECT COUNT(*) FROM orders WHERE status = 'Yangi'"
-    )
-    new_orders = cursor.fetchone()[0]
+        cursor.execute("SELECT COUNT(*) FROM orders")
+        total = cursor.fetchone()[0]
 
-    conn.close()
+        cursor.execute(
+            "SELECT COUNT(*) FROM orders WHERE status = 'Yangi'"
+        )
+        new_orders = cursor.fetchone()[0]
+
+    finally:
+        conn.close()
 
     await update.message.reply_text(
         "👨‍💻 ADMIN PANELI\n\n"
         f"📦 Jami buyurtmalar: {total}\n"
         f"🆕 Yangi buyurtmalar: {new_orders}\n\n"
-        "Buyurtmalar ro‘yxati uchun /orders buyrug‘ini yuboring."
+        "Buyurtmalar ro‘yxati uchun /orders buyrug‘ini yuboring.\n"
+        "Kanalni tekshirish uchun /checkchannel buyrug‘ini yuboring."
     )
 
 
 async def admin_orders(update, context):
     if update.effective_user.id != ADMIN_ID:
-        await update.message.reply_text("⛔ Siz admin emassiz.")
+        await update.message.reply_text(
+            "⛔ Siz admin emassiz."
+        )
         return
 
     conn = sqlite3.connect(DB_NAME)
-    cursor = conn.cursor()
 
-    cursor.execute("""
-        SELECT id, username, service, budget, status, created_at
-        FROM orders
-        ORDER BY id DESC
-        LIMIT 10
-    """)
+    try:
+        cursor = conn.cursor()
 
-    orders = cursor.fetchall()
-    conn.close()
+        cursor.execute("""
+            SELECT id, username, service, budget, status, created_at
+            FROM orders
+            ORDER BY id DESC
+            LIMIT 10
+        """)
+
+        orders = cursor.fetchall()
+
+    finally:
+        conn.close()
 
     if not orders:
-        await update.message.reply_text("Hozircha buyurtmalar yo‘q.")
+        await update.message.reply_text(
+            "Hozircha buyurtmalar yo‘q."
+        )
         return
 
     text = "📦 OXIRGI BUYURTMALAR\n\n"
@@ -667,31 +774,34 @@ async def admin_orders(update, context):
     for order in orders:
         text += (
             f"🆔 #{order[0]}\n"
-            f"👤 {order[1]}\n"
-            f"🛠 {order[2]}\n"
-            f"💰 {order[3]}\n"
-            f"📌 {order[4]}\n"
-            f"📅 {order[5]}\n"
+            f"👤 {order[1] or 'Username yo‘q'}\n"
+            f"🛠 {order[2] or 'Ko‘rsatilmagan'}\n"
+            f"💰 {order[3] or 'Ko‘rsatilmagan'}\n"
+            f"📌 {order[4] or 'Yangi'}\n"
+            f"📅 {order[5] or 'Ko‘rsatilmagan'}\n"
             "━━━━━━━━━━━━━━\n"
         )
 
     await update.message.reply_text(text)
 
 
-# =========================
+# ==========================================
 # KANALNI TEKSHIRISH
-# =========================
+# ==========================================
 
 async def check_channel(update, context):
     if update.effective_user.id != ADMIN_ID:
-        await update.message.reply_text("⛔ Siz admin emassiz.")
+        await update.message.reply_text(
+            "⛔ Siz admin emassiz."
+        )
         return
 
     try:
         chat = await context.bot.get_chat(CHANNEL_ID)
+
         member = await context.bot.get_chat_member(
-            CHANNEL_ID,
-            context.bot.id,
+            chat_id=CHANNEL_ID,
+            user_id=context.bot.id,
         )
 
         await update.message.reply_text(
@@ -702,27 +812,37 @@ async def check_channel(update, context):
             "Kanal bilan aloqa muvaffaqiyatli."
         )
 
-    except Exception as error:
+    except Exception:
+        logger.exception("Kanalni tekshirishda xatolik")
+
         await update.message.reply_text(
             "❌ Kanalni tekshirishda xatolik yuz berdi.\n\n"
-            f"Xatolik: {error}"
+            "Bot kanalga administrator qilib qo‘shilganini va "
+            "CHANNEL_ID to‘g‘riligini tekshiring."
         )
 
 
-# =========================
+# ==========================================
 # XATOLIKLARNI QAYD ETISH
-# =========================
+# ==========================================
 
 async def error_handler(update, context):
-    logger.exception(
-        "Botda xatolik yuz berdi:",
-        exc_info=context.error,
+    error = context.error
+
+    logger.error(
+        "Botda xatolik yuz berdi: %s",
+        error,
+        exc_info=(
+            type(error),
+            error,
+            error.__traceback__,
+        ) if error else None,
     )
 
 
-# =========================
+# ==========================================
 # BOTNI ISHGA TUSHIRISH
-# =========================
+# ==========================================
 
 def main():
     init_db()
@@ -733,9 +853,10 @@ def main():
         entry_points=[
             CallbackQueryHandler(
                 choose_service,
-                pattern=r"^service:",
+                pattern=r"^service:(website|telegram|design|other)$",
             )
         ],
+
         states={
             DESCRIPTION: [
                 MessageHandler(
@@ -743,18 +864,21 @@ def main():
                     get_description,
                 )
             ],
+
             BUDGET: [
                 MessageHandler(
                     filters.TEXT & ~filters.COMMAND,
                     get_budget,
                 )
             ],
+
             CONTACT: [
                 MessageHandler(
                     filters.TEXT & ~filters.COMMAND,
                     get_contact,
                 )
             ],
+
             CONFIRM: [
                 CallbackQueryHandler(
                     confirm_order,
@@ -762,20 +886,28 @@ def main():
                 )
             ],
         },
+
         fallbacks=[
             CommandHandler("cancel", cancel_order),
+
             CallbackQueryHandler(
                 cancel_order,
                 pattern=r"^cancel$",
             ),
         ],
+
         per_message=False,
     )
 
-    app.add_handler(CommandHandler("start", start))
+    # Start
+    app.add_handler(
+        CommandHandler("start", start)
+    )
 
+    # Buyurtma jarayoni
     app.add_handler(order_conversation)
 
+    # Obuna tekshirish
     app.add_handler(
         CallbackQueryHandler(
             check_sub,
@@ -783,6 +915,7 @@ def main():
         )
     )
 
+    # Admin bilan bog'lanish
     app.add_handler(
         CallbackQueryHandler(
             contact_admin,
@@ -790,6 +923,7 @@ def main():
         )
     )
 
+    # Buyurtmalar tarixi
     app.add_handler(
         CallbackQueryHandler(
             my_orders,
@@ -797,6 +931,7 @@ def main():
         )
     )
 
+    # Asosiy menyu
     app.add_handler(
         CallbackQueryHandler(
             show_main_menu,
@@ -804,13 +939,24 @@ def main():
         )
     )
 
-    app.add_handler(CommandHandler("admin", admin_panel))
-    app.add_handler(CommandHandler("orders", admin_orders))
-    app.add_handler(CommandHandler("checkchannel", check_channel))
+    # Admin buyruqlari
+    app.add_handler(
+        CommandHandler("admin", admin_panel)
+    )
 
+    app.add_handler(
+        CommandHandler("orders", admin_orders)
+    )
+
+    app.add_handler(
+        CommandHandler("checkchannel", check_channel)
+    )
+
+    # Xatoliklarni qayd etish
     app.add_error_handler(error_handler)
 
     print("✅ OrderProBot ishga tushdi!")
+
     app.run_polling()
 
 
