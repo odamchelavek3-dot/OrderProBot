@@ -2,7 +2,9 @@
 import os
 import sqlite3
 import logging
+import threading
 from datetime import datetime
+from http.server import BaseHTTPRequestHandler, HTTPServer
 
 from dotenv import load_dotenv
 from telegram import (
@@ -35,18 +37,18 @@ ADMIN_USERNAME = "@UZX_207"
 ADMIN_URL = "https://t.me/UZX_207"
 
 if not BOT_TOKEN:
-    raise ValueError("BOT_TOKEN .env faylida topilmadi!")
+    raise ValueError("BOT_TOKEN topilmadi!")
 
 if not ADMIN_ID:
-    raise ValueError("ADMIN_ID .env faylida topilmadi!")
+    raise ValueError("ADMIN_ID topilmadi!")
 
 if not CHANNEL_ID or not CHANNEL_LINK:
-    raise ValueError("CHANNEL_ID yoki CHANNEL_LINK .env faylida topilmadi!")
+    raise ValueError("CHANNEL_ID yoki CHANNEL_LINK topilmadi!")
 
 ADMIN_ID = int(ADMIN_ID)
 CHANNEL_ID = int(CHANNEL_ID)
 
-DB_NAME = "orders.db"
+DB_NAME = os.getenv("DATABASE_PATH", "orders.db")
 
 logging.basicConfig(
     format="%(asctime)s - %(name)s - %(levelname)s - %(message)s",
@@ -62,6 +64,29 @@ SERVICES = {
     "design": "🎨 Logo va dizayn",
     "other": "💻 Boshqa xizmatlar",
 }
+
+
+# =========================
+# RENDER HEALTH SERVER
+# =========================
+
+class HealthHandler(BaseHTTPRequestHandler):
+
+    def do_GET(self):
+        self.send_response(200)
+        self.send_header("Content-Type", "text/plain; charset=utf-8")
+        self.end_headers()
+        self.wfile.write(b"OrderProBot is running!")
+
+    def log_message(self, format, *args):
+        pass
+
+
+def run_health_server():
+    port = int(os.environ.get("PORT", 10000))
+    server = HTTPServer(("0.0.0.0", port), HealthHandler)
+    logger.info("Health server %s-portda ishga tushdi", port)
+    server.serve_forever()
 
 
 # =========================
@@ -86,11 +111,8 @@ def init_db():
         )
     """)
 
-    # Eski bazada ayrim ustunlar bo'lmasa, qo'shib chiqamiz.
     cursor.execute("PRAGMA table_info(orders)")
-    existing_columns = {
-        row[1] for row in cursor.fetchall()
-    }
+    existing_columns = {row[1] for row in cursor.fetchall()}
 
     required_columns = {
         "user_id": "INTEGER",
@@ -160,25 +182,21 @@ async def is_subscribed(user_id, context):
 
         return False
 
-    except Exception as error:
-        logger.warning("Obuna tekshirish xatosi: %s", error)
+    except Exception:
+        logger.exception("Obunani tekshirishda xatolik")
         return False
 
 
 def subscription_keyboard():
     return InlineKeyboardMarkup([
-        [
-            InlineKeyboardButton(
-                "📢 Kanalga obuna bo‘lish",
-                url=CHANNEL_LINK,
-            )
-        ],
-        [
-            InlineKeyboardButton(
-                "✅ Obunani tekshirish",
-                callback_data="check_sub",
-            )
-        ],
+        [InlineKeyboardButton(
+            "📢 Kanalga obuna bo‘lish",
+            url=CHANNEL_LINK,
+        )],
+        [InlineKeyboardButton(
+            "✅ Obunani tekshirish",
+            callback_data="check_sub",
+        )],
     ])
 
 
@@ -187,8 +205,7 @@ async def show_subscription(update, context):
         "🔒 BOTDAN FOYDALANISH UCHUN\n"
         "KANALGA OBUNA BO‘LING!\n\n"
         "1. Kanalga obuna bo‘ling.\n"
-        "2. «Obunani tekshirish» tugmasini bosing.\n\n"
-        "Shundan so‘ng botning barcha xizmatlari ochiladi."
+        "2. «Obunani tekshirish» tugmasini bosing."
     )
 
     if update.callback_query:
@@ -203,48 +220,58 @@ async def show_subscription(update, context):
         )
 
 
+async def check_sub(update, context):
+    query = update.callback_query
+
+    if await is_subscribed(query.from_user.id, context):
+        await query.answer()
+        await query.edit_message_text(
+            "✅ Obuna tasdiqlandi!\n\n"
+            "OrderProBot xizmatlaridan foydalanishingiz mumkin.",
+            reply_markup=InlineKeyboardMarkup([
+                [InlineKeyboardButton(
+                    "🏠 Asosiy menyu",
+                    callback_data="back_menu",
+                )]
+            ]),
+        )
+    else:
+        await query.answer(
+            "❌ Siz hali kanalga obuna bo‘lmagansiz!",
+            show_alert=True,
+        )
+
+
 # =========================
 # ASOSIY MENYU
 # =========================
 
 def main_menu_keyboard():
     return InlineKeyboardMarkup([
-        [
-            InlineKeyboardButton(
-                "🌐 Website yaratish",
-                callback_data="service:website",
-            )
-        ],
-        [
-            InlineKeyboardButton(
-                "🤖 Telegram bot yaratish",
-                callback_data="service:telegram",
-            )
-        ],
-        [
-            InlineKeyboardButton(
-                "🎨 Logo va dizayn",
-                callback_data="service:design",
-            )
-        ],
-        [
-            InlineKeyboardButton(
-                "💻 Boshqa xizmatlar",
-                callback_data="service:other",
-            )
-        ],
-        [
-            InlineKeyboardButton(
-                "📦 Mening buyurtmalarim",
-                callback_data="my_orders",
-            )
-        ],
-        [
-            InlineKeyboardButton(
-                "👨‍💻 Admin bilan bog‘lanish",
-                callback_data="contact_admin",
-            )
-        ],
+        [InlineKeyboardButton(
+            "🌐 Website yaratish",
+            callback_data="service:website",
+        )],
+        [InlineKeyboardButton(
+            "🤖 Telegram bot yaratish",
+            callback_data="service:telegram",
+        )],
+        [InlineKeyboardButton(
+            "🎨 Logo va dizayn",
+            callback_data="service:design",
+        )],
+        [InlineKeyboardButton(
+            "💻 Boshqa xizmatlar",
+            callback_data="service:other",
+        )],
+        [InlineKeyboardButton(
+            "📦 Mening buyurtmalarim",
+            callback_data="my_orders",
+        )],
+        [InlineKeyboardButton(
+            "👨‍💻 Admin bilan bog‘lanish",
+            callback_data="contact_admin",
+        )],
     ])
 
 
@@ -278,34 +305,6 @@ async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
 
 # =========================
-# OBUNANI QAYTA TEKSHIRISH
-# =========================
-
-async def check_sub(update, context):
-    query = update.callback_query
-    await query.answer()
-
-    if await is_subscribed(query.from_user.id, context):
-        await query.edit_message_text(
-            "✅ Obuna tasdiqlandi!\n\n"
-            "OrderProBot xizmatlaridan foydalanishingiz mumkin.",
-            reply_markup=InlineKeyboardMarkup([
-                [
-                    InlineKeyboardButton(
-                        "🏠 Asosiy menyu",
-                        callback_data="back_menu",
-                    )
-                ]
-            ]),
-        )
-    else:
-        await query.answer(
-            "❌ Siz hali kanalga obuna bo‘lmagansiz!",
-            show_alert=True,
-        )
-
-
-# =========================
 # BUYURTMA BOSHLASH
 # =========================
 
@@ -333,8 +332,7 @@ async def choose_service(update, context):
 
     await query.edit_message_text(
         f"📦 Tanlangan xizmat: {service_name}\n\n"
-        "Buyurtmangiz haqida batafsil yozing.\n\n"
-        "Masalan: qanday sayt yoki dizayn kerak?"
+        "Buyurtmangiz haqida batafsil yozing."
     )
 
     return DESCRIPTION
@@ -356,9 +354,7 @@ async def get_budget(update, context):
     context.user_data["budget"] = update.message.text.strip()
 
     await update.message.reply_text(
-        "📱 Siz bilan bog‘lanish uchun Telegram username "
-        "yoki telefon raqamingizni yuboring.\n\n"
-        "Masalan: @username"
+        "📱 Telegram username yoki telefon raqamingizni yuboring."
     )
 
     return CONTACT
@@ -368,18 +364,14 @@ async def get_contact(update, context):
     context.user_data["contact"] = update.message.text.strip()
 
     keyboard = InlineKeyboardMarkup([
-        [
-            InlineKeyboardButton(
-                "✅ Buyurtmani tasdiqlash",
-                callback_data="confirm",
-            )
-        ],
-        [
-            InlineKeyboardButton(
-                "❌ Bekor qilish",
-                callback_data="cancel",
-            )
-        ],
+        [InlineKeyboardButton(
+            "✅ Buyurtmani tasdiqlash",
+            callback_data="confirm",
+        )],
+        [InlineKeyboardButton(
+            "❌ Bekor qilish",
+            callback_data="cancel",
+        )],
     ])
 
     await update.message.reply_text(
@@ -427,7 +419,7 @@ async def confirm_order(update, context):
     )
 
     admin_message = (
-        f"🔔 YANGI BUYURTMA!\n\n"
+        "🔔 YANGI BUYURTMA!\n\n"
         f"🆔 Buyurtma: #{order_id}\n"
         f"👤 Mijoz: {user.full_name}\n"
         f"📱 Username: {username}\n"
@@ -435,7 +427,7 @@ async def confirm_order(update, context):
         f"🛠 Xizmat: {data['service']}\n"
         f"📝 Tavsif: {data['description']}\n"
         f"💰 Budjet: {data['budget']}\n"
-        f"📞 Aloqa: {data['contact']}\n"
+        f"📞 Aloqa: {data['contact']}"
     )
 
     try:
@@ -453,12 +445,10 @@ async def confirm_order(update, context):
         f"📦 Buyurtma raqami: #{order_id}\n\n"
         "Tez orada admin siz bilan bog‘lanadi.",
         reply_markup=InlineKeyboardMarkup([
-            [
-                InlineKeyboardButton(
-                    "🏠 Asosiy menyu",
-                    callback_data="back_menu",
-                )
-            ]
+            [InlineKeyboardButton(
+                "🏠 Asosiy menyu",
+                callback_data="back_menu",
+            )]
         ]),
     )
 
@@ -477,12 +467,10 @@ async def cancel_order(update, context):
         await update.callback_query.edit_message_text(
             "❌ Buyurtma bekor qilindi.",
             reply_markup=InlineKeyboardMarkup([
-                [
-                    InlineKeyboardButton(
-                        "🏠 Asosiy menyu",
-                        callback_data="back_menu",
-                    )
-                ]
+                [InlineKeyboardButton(
+                    "🏠 Asosiy menyu",
+                    callback_data="back_menu",
+                )]
             ]),
         )
     else:
@@ -510,23 +498,17 @@ async def contact_admin(update, context):
 
     await query.edit_message_text(
         "👨‍💻 ADMIN BILAN BOG‘LANISH\n\n"
-        "Savollaringiz yoki takliflaringiz bo‘lsa, "
-        "adminimizga murojaat qiling.\n\n"
         f"📱 Admin: {ADMIN_USERNAME}\n\n"
-        "👇 Quyidagi tugmani bosib yozishingiz mumkin.",
+        "Quyidagi tugma orqali yozishingiz mumkin.",
         reply_markup=InlineKeyboardMarkup([
-            [
-                InlineKeyboardButton(
-                    "✉️ Adminga yozish",
-                    url=ADMIN_URL,
-                )
-            ],
-            [
-                InlineKeyboardButton(
-                    "🔙 Asosiy menyu",
-                    callback_data="back_menu",
-                )
-            ],
+            [InlineKeyboardButton(
+                "✉️ Adminga yozish",
+                url=ADMIN_URL,
+            )],
+            [InlineKeyboardButton(
+                "🔙 Asosiy menyu",
+                callback_data="back_menu",
+            )],
         ]),
     )
 
@@ -580,12 +562,10 @@ async def my_orders(update, context):
     await query.edit_message_text(
         text,
         reply_markup=InlineKeyboardMarkup([
-            [
-                InlineKeyboardButton(
-                    "🔙 Asosiy menyu",
-                    callback_data="back_menu",
-                )
-            ]
+            [InlineKeyboardButton(
+                "🔙 Asosiy menyu",
+                callback_data="back_menu",
+            )]
         ]),
     )
 
@@ -636,7 +616,7 @@ async def admin_panel(update, context):
         "👨‍💻 ADMIN PANELI\n\n"
         f"📦 Jami buyurtmalar: {total}\n"
         f"🆕 Yangi buyurtmalar: {new_orders}\n\n"
-        "Buyurtmalar ro‘yxati uchun /orders buyrug‘ini yuboring."
+        "Buyurtmalar uchun /orders buyrug‘ini yuboring."
     )
 
 
@@ -703,9 +683,10 @@ async def check_channel(update, context):
         )
 
     except Exception as error:
+        logger.exception("Kanalni tekshirish xatosi")
         await update.message.reply_text(
-            "❌ Kanalni tekshirishda xatolik yuz berdi.\n\n"
-            f"Xatolik: {error}"
+            "❌ Kanalni tekshirishda xatolik yuz berdi.\n"
+            f"{error}"
         )
 
 
@@ -714,7 +695,7 @@ async def check_channel(update, context):
 # =========================
 
 async def error_handler(update, context):
-    logger.exception(
+    logger.error(
         "Botda xatolik yuz berdi:",
         exc_info=context.error,
     )
@@ -726,6 +707,11 @@ async def error_handler(update, context):
 
 def main():
     init_db()
+
+    threading.Thread(
+        target=run_health_server,
+        daemon=True,
+    ).start()
 
     app = Application.builder().token(BOT_TOKEN).build()
 
@@ -773,36 +759,27 @@ def main():
     )
 
     app.add_handler(CommandHandler("start", start))
-
     app.add_handler(order_conversation)
 
-    app.add_handler(
-        CallbackQueryHandler(
-            check_sub,
-            pattern=r"^check_sub$",
-        )
-    )
+    app.add_handler(CallbackQueryHandler(
+        check_sub,
+        pattern=r"^check_sub$",
+    ))
 
-    app.add_handler(
-        CallbackQueryHandler(
-            contact_admin,
-            pattern=r"^contact_admin$",
-        )
-    )
+    app.add_handler(CallbackQueryHandler(
+        contact_admin,
+        pattern=r"^contact_admin$",
+    ))
 
-    app.add_handler(
-        CallbackQueryHandler(
-            my_orders,
-            pattern=r"^my_orders$",
-        )
-    )
+    app.add_handler(CallbackQueryHandler(
+        my_orders,
+        pattern=r"^my_orders$",
+    ))
 
-    app.add_handler(
-        CallbackQueryHandler(
-            show_main_menu,
-            pattern=r"^back_menu$",
-        )
-    )
+    app.add_handler(CallbackQueryHandler(
+        show_main_menu,
+        pattern=r"^back_menu$",
+    ))
 
     app.add_handler(CommandHandler("admin", admin_panel))
     app.add_handler(CommandHandler("orders", admin_orders))
